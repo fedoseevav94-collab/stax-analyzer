@@ -27,7 +27,7 @@ DISPATCHER_REPLY_ATTACHMENT_FIELDS = (
     "audio", "voice", "video", "video_note", "photo", "image", "document",
     "file", "files", "attachments", "attachment", "media", "media_url",
     "file_url", "url", "voice_url", "audio_url", "record_url", "duration",
-    "voice_duration", "audio_duration",
+    "voice_duration", "audio_duration", "ptt",
 )
 
 

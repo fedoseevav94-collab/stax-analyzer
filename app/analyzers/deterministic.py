@@ -26,11 +26,22 @@ EMPLOYEE_REPLY_MEDIA_TYPES = {
     "file", "attachment", "sticker", "ptt", "voice_message", "audio_message",
     "record", "recording",
 }
+EMPLOYEE_REPLY_TYPE_FIELDS = ("type", "message_type", "content_type", "media_type", "kind")
 EMPLOYEE_REPLY_ATTACHMENT_FIELDS = (
     "audio", "voice", "video", "video_note", "photo", "image", "document",
     "file", "files", "attachments", "attachment", "media", "media_url",
     "file_url", "url", "voice_url", "audio_url", "record_url", "duration",
-    "voice_duration", "audio_duration",
+    "voice_duration", "audio_duration", "ptt",
+)
+MEDIA_FIELD_NAME_MARKERS = (
+    "audio", "voice", "ptt", "media", "file", "attachment", "document",
+    "photo", "image", "video", "record", "duration", "url",
+)
+MEDIA_DEBUG_IGNORE_FIELDS = (
+    "role", "text", "caption", "message_index", "episode_id", "created_ts",
+    "created_date", "date", "timestamp", "created_at", "id", "message_id",
+    "employee", "employee_name", "author", "author_name", "sender",
+    "sender_name", "name",
 )
 RETURN_REQUEST_MARKERS = (
     "записаться на сдачу", "запишите на сдачу", "записать на сдачу",
@@ -75,21 +86,59 @@ def _has_value(value) -> bool:
     return value not in (None, "", [], {})
 
 
-def _message_has_employee_reply_content(message: dict) -> bool:
+def _field_name_looks_like_media(field: str) -> bool:
+    normalized = clean_text(field).lower()
+    return any(marker in normalized for marker in MEDIA_FIELD_NAME_MARKERS)
+
+
+def _media_debug_fields(message: dict) -> list[str]:
+    fields = []
+    for field, value in (message or {}).items():
+        if field in MEDIA_DEBUG_IGNORE_FIELDS or not _has_value(value):
+            continue
+        if (
+            field in EMPLOYEE_REPLY_TYPE_FIELDS
+            or field in EMPLOYEE_REPLY_ATTACHMENT_FIELDS
+            or _field_name_looks_like_media(field)
+        ):
+            fields.append(field)
+    return sorted(set(fields))
+
+
+def _log_media_reply_debug(message: dict, conversation_id: str = "") -> None:
+    fields = _media_debug_fields(message)
+    if fields:
+        logger.info(
+            "[MEDIA REPLY DEBUG] conversation_id=%s employee message without text has fields: %s",
+            clean_text(conversation_id) or "unknown",
+            ", ".join(fields),
+        )
+
+
+def _message_has_employee_reply_content(message: dict, conversation_id: str = "") -> bool:
     if message.get("role") != "employee":
         return False
     if clean_text(message.get("text")) or clean_text(message.get("caption")):
         return True
 
-    for field in ("type", "message_type", "content_type", "media_type", "kind"):
+    _log_media_reply_debug(message, conversation_id)
+
+    for field in EMPLOYEE_REPLY_TYPE_FIELDS:
         if clean_text(message.get(field)).lower() in EMPLOYEE_REPLY_MEDIA_TYPES:
             return True
 
-    return any(_has_value(message.get(field)) for field in EMPLOYEE_REPLY_ATTACHMENT_FIELDS)
+    if any(_has_value(message.get(field)) for field in EMPLOYEE_REPLY_ATTACHMENT_FIELDS):
+        return True
+
+    return any(
+        _field_name_looks_like_media(field) and _has_value(value)
+        for field, value in (message or {}).items()
+        if field not in MEDIA_DEBUG_IGNORE_FIELDS
+    )
 
 
-def has_employee_reply(messages: list) -> bool:
-    return any(_message_has_employee_reply_content(m) for m in messages)
+def has_employee_reply(messages: list, conversation_id: str = "") -> bool:
+    return any(_message_has_employee_reply_content(m, conversation_id) for m in messages)
 
 
 def has_client_message(messages: list) -> bool:
@@ -295,7 +344,7 @@ def check_no_reply(conv: dict, check_until: datetime | None = None) -> dict | No
     messages = conv.get("messages", [])
     if not has_client_message(messages):
         return None
-    if has_employee_reply(messages):
+    if has_employee_reply(messages, conv.get("conversation_id", "")):
         return None
     if not has_substantive_client_message(messages):
         logger.info(f"[SKIP БЕЗ_ОТВЕТА] {conv['conversation_id']}: только служебные/закрывающие")

@@ -300,7 +300,7 @@ def analyze_source(conversations: list, chat_type: str, source: str,
         no_reply_issue = check_no_reply(conv, check_until=no_reply_check_until)
         if no_reply_issue:
             all_issues.append(no_reply_issue)
-        elif has_employee_reply(conv["messages"]) and not is_bot:
+        elif has_employee_reply(conv["messages"], conv["conversation_id"]) and not is_bot:
             no_greeting_issue = check_no_greeting(conv)
             if no_greeting_issue:
                 all_issues.append(no_greeting_issue)

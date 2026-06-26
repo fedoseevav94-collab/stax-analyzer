@@ -425,6 +425,7 @@ def run() -> None:
                 "loaded": int(stats.get("loaded") or 0),
                 "sent_to_ai": int(stats.get("sent_to_ai") or 0),
                 "ai_processed": int(stats.get("ai_processed") or 0),
+                "problems": int(stats.get("problems") or 0),
                 "skipped_by_filter": int(stats.get("skipped_by_filter") or 0),
                 "ai_skipped_already_processed": int(stats.get("ai_skipped_already_processed") or 0),
                 "queued_for_ai": int(stats.get("queued_for_ai") or 0),
