@@ -1,4 +1,5 @@
 from datetime import datetime
+import logging
 
 from app.analyzers.deterministic import check_no_reply, has_employee_reply
 from app.analyzers.episodes import prepare_messages
@@ -39,6 +40,16 @@ def test_no_reply_skips_when_employee_answers_by_ptt_message():
     assert check_no_reply(conv) is None
 
 
+def test_no_reply_skips_when_employee_answers_by_audio_media_type():
+    conv = _conv([
+        {"role": "client", "text": "Подскажите, пожалуйста"},
+        {"role": "employee", "text": "", "media_type": "audio", "duration": 12},
+    ])
+
+    assert has_employee_reply(conv["messages"]) is True
+    assert check_no_reply(conv) is None
+
+
 def test_no_reply_skips_when_employee_answers_with_attachment_payload():
     conv = _conv([
         {"role": "client", "text": "Пришлите инструкцию"},
@@ -47,6 +58,24 @@ def test_no_reply_skips_when_employee_answers_with_attachment_payload():
 
     assert has_employee_reply(conv["messages"]) is True
     assert check_no_reply(conv) is None
+
+
+def test_no_reply_skips_when_employee_has_unknown_media_like_field(caplog):
+    caplog.set_level(logging.INFO, logger="stax-analyzer")
+    conv = _conv([
+        {"role": "client", "text": "Нужна помощь"},
+        {
+            "role": "employee",
+            "text": "",
+            "voice_payload": {"private": "do-not-log-this-value"},
+        },
+    ])
+
+    assert has_employee_reply(conv["messages"], conv["conversation_id"]) is True
+    assert check_no_reply(conv) is None
+    assert "[MEDIA REPLY DEBUG]" in caplog.text
+    assert "voice_payload" in caplog.text
+    assert "do-not-log-this-value" not in caplog.text
 
 
 def test_no_reply_still_triggers_without_employee_reply_content():

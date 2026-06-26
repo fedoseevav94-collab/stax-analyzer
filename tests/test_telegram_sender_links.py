@@ -170,6 +170,38 @@ def test_format_report_shows_daily_ai_quality_report_wording():
     assert "Кандидатов обработано" not in report
 
 
+def test_format_report_shows_compact_technical_summary():
+    period = {
+        "report_start_msk": datetime(2026, 6, 2, 16, 0, tzinfo=MoscowTZ),
+        "report_end_msk": datetime(2026, 6, 3, 16, 0, tzinfo=MoscowTZ),
+    }
+    analysis_stats = {
+        "loaded": 842,
+        "ai_candidates": 117,
+        "ai_processed": 82,
+        "skipped_by_filter": 467,
+        "ai_skipped_already_processed": 31,
+        "ai_errors": 2,
+        "source_breakdown": [
+            {"source_name": "Диспетчеры", "loaded": 120, "sent_to_ai": 18, "problems": 4},
+            {"source_name": "Wazzup: Основной", "loaded": 309, "sent_to_ai": 62, "problems": 6},
+        ],
+    }
+
+    report = format_report([], 0, period, "ok", [], analysis_stats)
+
+    assert "⚙️ Техника" in report
+    assert "Выгружено: 842" in report
+    assert "AI-кандидатов: 117" in report
+    assert "AI обработал: 82" in report
+    assert "Пропущено фильтром: 467" in report
+    assert "Пропущено по cache: 31" in report
+    assert "AI ошибок: 2" in report
+    assert "📡 Источники" in report
+    assert "Диспетчеры: выгружено 120 / AI 18 / проблем 4" in report
+    assert "Wazzup: выгружено 309 / AI 62 / проблем 6" in report
+
+
 def test_filter_issues_by_categories_keeps_only_selected_problems():
     issues = [{
         "conversation_id": "1",
@@ -223,3 +255,35 @@ def test_format_report_problem_card_is_compact():
     assert "Реакция на:" not in report
     assert "Искать:" in report
     assert "Тема: Оплата / аренда" in report
+
+
+def test_wazzup_problem_card_without_link_shows_channel_and_dialog_fallback():
+    period = {
+        "report_start_msk": datetime(2026, 6, 3, 0, 0, tzinfo=MoscowTZ),
+        "report_end_msk": datetime(2026, 6, 3, 19, 0, tzinfo=MoscowTZ),
+    }
+    issue = {
+        "conversation_id": "wz-dialog-1",
+        "employee": "Оператор",
+        "chat_type": "Wazzup: Основной",
+        "source": "wazzup",
+        "channel_id": "channel-42",
+        "dialog_link": "",
+        "first_client_msg": "Верните деньги",
+        "topic": "Возврат денег",
+        "problems": [{
+            "category": "КОНФЛИКТ",
+            "severity": "высокая",
+            "priority": "P1",
+            "client_quote": "Верните деньги",
+            "employee_quote": "Ничем помочь не можем",
+            "description": "Сотрудник отказал без следующего шага.",
+        }],
+    }
+
+    report = format_report([issue], 1, period, "ok", [], {})
+
+    assert "🔎 Искать:" in report
+    assert "🆔 Channel: channel-42" in report
+    assert "🆔 Dialog: wz-dialog-1" in report
+    assert "Диалог:" not in report

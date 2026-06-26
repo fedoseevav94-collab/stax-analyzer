@@ -72,6 +72,12 @@ def _source_label(chat_type: str) -> str:
     return f"{emoji} {source}"
 
 
+def _is_wazzup_issue(issue: dict) -> bool:
+    source = clean_text(issue.get("source")).lower()
+    chat_type = clean_text(issue.get("chat_type")).lower()
+    return source == "wazzup" or chat_type.startswith("wazzup")
+
+
 def _topic_name(issue: dict) -> str:
     return clean_text(issue.get("topic")) or "Другое"
 
@@ -202,6 +208,7 @@ def _format_problem_card(row: dict, idx: int) -> list[str]:
     chat = _source_label(issue.get("chat_type"))
     conv_id = clean_text(issue.get("conversation_id"))
     link = build_message_link(issue, problem)
+    channel_id = clean_text(issue.get("channel_id"))
     first_msg = clean_text(issue.get("first_client_msg"))
     topic = _topic_name(issue)
     client_quote = clean_text(problem.get("client_quote")) or first_msg
@@ -222,11 +229,17 @@ def _format_problem_card(row: dict, idx: int) -> list[str]:
         lines.append("Сотрудник: ответа нет")
     lines.append(f"Что не так: {risk}")
     if search_quote:
-        lines.append(f"Искать: {search_quote}")
+        lines.append(f"🔎 Искать: {search_quote}")
     if topic and topic != "Другое":
         lines.append(f"Тема: {topic}")
-    if conv_id:
-        lines.append(f"ID: {conv_id}")
+    if _is_wazzup_issue(issue) and not link:
+        if channel_id:
+            lines.append(f"🆔 Channel: {channel_id}")
+        if conv_id:
+            lines.append(f"🆔 Dialog: {conv_id}")
+    else:
+        if conv_id:
+            lines.append(f"ID: {conv_id}")
     if link:
         lines.append(f"{_message_link_label(issue, problem)}: {link}")
     return lines
@@ -375,6 +388,50 @@ def _ai_summary_lines(analysis_stats: dict | None) -> list[str]:
     return lines
 
 
+def _technical_summary_lines(analysis_stats: dict | None) -> list[str]:
+    if not analysis_stats:
+        return []
+
+    loaded = int(analysis_stats.get("loaded") or 0)
+    candidates = int(analysis_stats.get("ai_candidates") or analysis_stats.get("sent_to_ai") or 0)
+    processed = int(analysis_stats.get("ai_processed") or 0)
+    skipped_filter = int(analysis_stats.get("skipped_by_filter") or 0)
+    skipped_cache = int(analysis_stats.get("ai_skipped_already_processed") or 0)
+    errors = int(analysis_stats.get("ai_errors") or 0)
+    has_tech = any((loaded, candidates, processed, skipped_filter, skipped_cache, errors))
+
+    source_rows: dict[str, dict[str, int]] = {}
+    for row in analysis_stats.get("source_breakdown", []) or []:
+        name = _source_name(row.get("source_name"))
+        current = source_rows.setdefault(name, {"loaded": 0, "ai": 0, "problems": 0})
+        current["loaded"] += int(row.get("loaded") or 0)
+        current["ai"] += int(row.get("sent_to_ai") or row.get("queued_for_ai") or 0)
+        current["problems"] += int(row.get("problems") or 0)
+
+    if not has_tech and not source_rows:
+        return []
+
+    lines = [
+        "⚙️ Техника",
+        f"Выгружено: {loaded}",
+        f"AI-кандидатов: {candidates}",
+        f"AI обработал: {processed}",
+        f"Пропущено фильтром: {skipped_filter}",
+        f"Пропущено по cache: {skipped_cache}",
+        f"AI ошибок: {errors}",
+    ]
+
+    if source_rows:
+        lines += ["", "📡 Источники"]
+        for name, counts in list(source_rows.items())[:5]:
+            lines.append(
+                f"{name}: выгружено {counts['loaded']} / "
+                f"AI {counts['ai']} / проблем {counts['problems']}"
+            )
+
+    return lines
+
+
 def format_report(fresh_issues: list, total_count: int, period: dict,
                   run_status: str, weekly_top: list, analysis_stats: dict | None = None,
                   title: str = "🔍 STAX AI Analyzer") -> str:
@@ -388,6 +445,7 @@ def format_report(fresh_issues: list, total_count: int, period: dict,
     status_text = _analysis_status_text(run_status, analysis_stats)
     partial_warning = _partial_analysis_warning(run_status, analysis_stats)
     ai_summary_lines = _ai_summary_lines(analysis_stats)
+    technical_summary_lines = _technical_summary_lines(analysis_stats)
 
     if not fresh_issues:
         lines = [
@@ -404,6 +462,8 @@ def format_report(fresh_issues: list, total_count: int, period: dict,
             lines.append(partial_warning)
         if ai_summary_lines:
             lines += [""] + ai_summary_lines
+        if technical_summary_lines:
+            lines += [""] + technical_summary_lines
         lines += ["", "Проблем не обнаружено."]
         body = "\n".join(lines)
         if total_count > 0:
@@ -466,6 +526,9 @@ def format_report(fresh_issues: list, total_count: int, period: dict,
         if len(detail_rows) < total_new:
             lines.append("")
             lines.append("Показаны только самые важные диалоги. Остальные придут отдельным сообщением.")
+
+        if technical_summary_lines:
+            lines += [""] + technical_summary_lines
 
         lines += [
             "",
