@@ -257,6 +257,10 @@ def _partial_analysis_warning(run_status: str, analysis_stats: dict | None) -> s
     if run_status != "partial":
         return ""
     if analysis_stats:
+        ai_mode = clean_text(analysis_stats.get("ai_mode")).lower()
+        queue_total = int(analysis_stats.get("ai_queue_total") or 0)
+        if ai_mode == "daily_quality_report" and queue_total:
+            return f"⚠️ AI-отчёт частичный: в очереди ещё {queue_total} диалогов."
         processed = int(analysis_stats.get("ai_processed") or 0)
         candidates = int(analysis_stats.get("ai_candidates") or analysis_stats.get("sent_to_ai") or 0)
         if candidates:

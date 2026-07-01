@@ -364,14 +364,19 @@ def store_ai_quality_report_items(conn, report_date, issues: list[dict]) -> int:
         return cur.rowcount
 
 
-def fetch_pending_ai_quality_report_items(conn, report_date) -> tuple[list[int], list[dict]]:
+def fetch_pending_ai_quality_report_items(
+    conn,
+    report_date,
+    include_older: bool = False,
+) -> tuple[list[int], list[dict]]:
+    date_operator = "<=" if include_older else "="
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-        cur.execute("""
+        cur.execute(f"""
             SELECT id, issue
             FROM ai_quality_report_items
-            WHERE report_date = %s
+            WHERE report_date {date_operator} %s
               AND reported_at IS NULL
-            ORDER BY id ASC
+            ORDER BY report_date ASC, id ASC
         """, (report_date,))
         rows = cur.fetchall()
 
@@ -425,14 +430,21 @@ def mark_ai_queue_attempted(conn, queue_ids: list[int], error: str = "") -> None
         """, (clean_text_or_empty(error)[:500], list(queue_ids)))
 
 
-def get_ai_queue_counts(conn) -> dict:
+def get_ai_queue_counts(conn, max_analysis_date=None) -> dict:
+    date_filter = ""
+    params = []
+    if max_analysis_date is not None:
+        date_filter = "AND analysis_date <= %s"
+        params.append(max_analysis_date)
+
     with conn.cursor() as cur:
-        cur.execute("""
+        cur.execute(f"""
             SELECT priority, COUNT(*)
             FROM ai_analysis_queue
             WHERE status = 'pending'
+              {date_filter}
             GROUP BY priority
-        """)
+        """, params)
         rows = cur.fetchall()
     counts = {"P1": 0, "P2": 0, "P3": 0, "total": 0}
     for priority, count in rows:

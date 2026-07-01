@@ -2,7 +2,7 @@
 STAX AI QA Monitor — точка входа.
 Запускается GitHub Actions:
 - 17:00 МСК: кодовые проверки за период 16:00-16:00 и постановка AI-очереди.
-- 20:00-08:00 МСК каждые 3 часа: AI-прогон очереди без Telegram-шума.
+- Каждые 30 минут: тихий AI-прогон очереди без Telegram-шума.
 - 10:00 МСК: один AI-отчёт качества общения за предыдущий отчётный день.
 """
 import os
@@ -169,13 +169,21 @@ def run_ai_queue() -> None:
         "analysis_date": now_msk.date(),
         "period_mode": "ai_queue",
     }
-    include_low_priority = _env_flag("AI_QUEUE_DRAIN_ALL") or _is_night_ai_window(now_msk)
+    drain_all_requested = _env_flag("AI_QUEUE_DRAIN_ALL")
+    is_night_window = _is_night_ai_window(now_msk)
+    include_low_priority = drain_all_requested or is_night_window
     default_limit = AI_QUEUE_NIGHT_LIMIT if include_low_priority else AI_QUEUE_DAY_LIMIT
     queue_limit = _int_env("AI_QUEUE_LIMIT", default_limit)
+    if drain_all_requested:
+        queue_mode = "полный по расписанию"
+    elif is_night_window:
+        queue_mode = "ночной полный"
+    else:
+        queue_mode = "дневной P1/P2"
 
     logger.info("=" * 60)
     logger.info("STAX AI Queue Analyzer запущен")
-    logger.info(f"Режим очереди: {'ночной полный' if include_low_priority else 'дневной P1/P2'}")
+    logger.info(f"Режим очереди: {queue_mode}")
     logger.info(f"Лимит диалогов за запуск: {queue_limit}")
 
     conn = get_connection()
@@ -282,9 +290,10 @@ def run_ai_quality_report() -> None:
     run_id = record_run_start(conn, period["report_start_msk"], period["report_end_msk"])
     conn.commit()
 
-    item_ids, issues = fetch_pending_ai_quality_report_items(conn, report_date)
-    queue_counts = get_ai_queue_counts(conn)
+    item_ids, issues = fetch_pending_ai_quality_report_items(conn, report_date, include_older=True)
+    queue_counts = get_ai_queue_counts(conn, max_analysis_date=report_date)
     weekly_top = get_weekly_top_offenders(conn, top_n=3)
+    run_status = "partial" if queue_counts["total"] else "ok"
 
     analysis_stats = {
         "ai_candidates": len(issues),
@@ -300,7 +309,7 @@ def run_ai_quality_report() -> None:
         issues,
         total_count,
         period,
-        "ok",
+        run_status,
         weekly_top,
         analysis_stats,
         title="🤖 STAX: AI-проверка качества",
@@ -308,7 +317,7 @@ def run_ai_quality_report() -> None:
     additional_report = format_additional_report(issues)
     send_telegram_messages([report, additional_report])
     mark_ai_quality_report_items_reported(conn, item_ids)
-    record_run_finish(conn, run_id, total_count, 0, 0, "ok")
+    record_run_finish(conn, run_id, total_count, 0, 0, run_status)
     conn.commit()
     conn.close()
     logger.info("AI-отчёт качества отправлен ✓")
