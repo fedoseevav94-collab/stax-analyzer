@@ -1,0 +1,36 @@
+name: STAX Reset AI Queues
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type RESET to close all pending AI queue items"
+        required: true
+        default: ""
+      reset_report_items:
+        description: "Also close pending AI report items so old findings are not sent later"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  reset-ai-queues:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Reset AI queues
+        run: python -m app.main
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RUN_MODE: reset_ai_queues
+          RESET_CONFIRM: ${{ inputs.confirm }}
+          RESET_AI_REPORT_ITEMS: ${{ inputs.reset_report_items }}

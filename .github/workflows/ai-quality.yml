@@ -2,9 +2,10 @@ name: STAX AI Quality Queue
 
 on:
   schedule:
-    # AI обрабатывает очередь каждые 3 часа: днём P1/P2, ночью включая P3
-    # МСК: 05:00, 08:00, 11:00, 14:00, 17:00, 20:00, 23:00, 02:00
-    - cron: '0 2,5,8,11,14,17,20,23 * * *'
+    # AI тихо добивает очередь каждые 30 минут.
+    # 10:00 МСК зарезервировано под единый ежедневный AI-отчёт.
+    - cron: '0,30 0-6,8-23 * * *'
+    - cron: '30 7 * * *'
     # 10:00 МСК = 07:00 UTC, единый AI-отчёт за предыдущий отчётный день
     - cron: '0 7 * * *'
   workflow_dispatch:
@@ -26,6 +27,10 @@ on:
         description: "Лимит диалогов из AI-очереди за запуск"
         required: false
         default: ""
+
+concurrency:
+  group: stax-ai-quality-queue
+  cancel-in-progress: false
 
 jobs:
   analyze-ai-quality:
@@ -62,6 +67,6 @@ jobs:
           AI_QUEUE_DAY_LIMIT: ${{ vars.AI_QUEUE_DAY_LIMIT }}
           AI_QUEUE_NIGHT_LIMIT: ${{ vars.AI_QUEUE_NIGHT_LIMIT }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.run_mode || (github.event.schedule == '0 7 * * *' && 'ai_report' || 'ai_queue') }}
-          AI_QUEUE_DRAIN_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.drain_all || 'false' }}
+          AI_QUEUE_DRAIN_ALL: ${{ github.event_name != 'workflow_dispatch' || inputs.drain_all }}
           AI_QUEUE_LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.queue_limit || '' }}
           AI_QUEUE_SEND_REPORT: "false"

@@ -4,6 +4,7 @@ from app.config import MoscowTZ
 from app.telegram.sender import (
     _message_link_label,
     build_message_link,
+    filter_critical_issues,
     filter_issues_by_categories,
     format_report,
 )
@@ -202,6 +203,25 @@ def test_format_report_shows_compact_technical_summary():
     assert "Wazzup: выгружено 309 / AI 62 / проблем 6" in report
 
 
+def test_daily_ai_report_with_remaining_queue_is_partial():
+    period = {
+        "report_start_msk": datetime(2026, 6, 29, 16, 0, tzinfo=MoscowTZ),
+        "report_end_msk": datetime(2026, 6, 30, 16, 0, tzinfo=MoscowTZ),
+    }
+    analysis_stats = {
+        "ai_mode": "daily_quality_report",
+        "ai_processed": 0,
+        "ai_candidates": 0,
+        "ai_queue_total": 1044,
+    }
+
+    report = format_report([], 0, period, "partial", [], analysis_stats)
+
+    assert "Статус анализа: ⚠️ частичный" in report
+    assert "⚠️ AI-отчёт частичный: в очереди ещё 1044 диалогов." in report
+    assert "Осталось в очереди: 1044" in report
+
+
 def test_filter_issues_by_categories_keeps_only_selected_problems():
     issues = [{
         "conversation_id": "1",
@@ -215,6 +235,22 @@ def test_filter_issues_by_categories_keeps_only_selected_problems():
 
     assert len(filtered) == 1
     assert filtered[0]["problems"] == [{"category": "БЕЗ_ОТВЕТА"}]
+
+
+def test_filter_critical_issues_keeps_only_high_severity_problems():
+    issues = [{
+        "conversation_id": "1",
+        "problems": [
+            {"category": "КОНФЛИКТ", "severity": "высокая"},
+            {"category": "НЕКОМПЕТЕНТНОСТЬ", "severity": "средняя"},
+            {"category": "БЕЗ_ПРИВЕТСТВИЯ", "severity": "низкая"},
+        ],
+    }]
+
+    filtered = filter_critical_issues(issues)
+
+    assert len(filtered) == 1
+    assert filtered[0]["problems"] == [{"category": "КОНФЛИКТ", "severity": "высокая"}]
 
 
 def test_format_report_problem_card_is_compact():

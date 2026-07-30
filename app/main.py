@@ -2,7 +2,7 @@
 STAX AI QA Monitor — точка входа.
 Запускается GitHub Actions:
 - 17:00 МСК: кодовые проверки за период 16:00-16:00 и постановка AI-очереди.
-- 20:00-08:00 МСК каждые 3 часа: AI-прогон очереди без Telegram-шума.
+- Каждые 30 минут: тихий AI-прогон очереди без Telegram-шума.
 - 10:00 МСК: один AI-отчёт качества общения за предыдущий отчётный день.
 """
 import os
@@ -33,13 +33,14 @@ from app.db.postgres import (
     enqueue_ai_analysis_candidates, fetch_ai_queue_batch,
     get_ai_queue_counts, mark_ai_queue_attempted, mark_ai_queue_processed,
     fetch_pending_ai_quality_report_items, mark_ai_quality_report_items_reported,
-    store_ai_quality_report_items,
+    reset_ai_queues, store_ai_quality_report_items,
 )
 from app.exporters.base import fetch_conversations
 from app.exporters.telegram_return_tasks import fetch_return_tasks_from_updates
 from app.exporters.wazzup import fetch_wazzup_channels
 from app.logger import logger
 from app.telegram.sender import (
+    filter_critical_issues,
     filter_issues_by_categories,
     format_additional_report,
     format_report,
@@ -56,7 +57,7 @@ except Exception:
 
 TRUE_ENV_VALUES = {"1", "true", "yes", "y", "on", "да"}
 NO_REPLY_CATEGORIES = {"БЕЗ_ОТВЕТА"}
-CODE_SERVICE_CATEGORIES = {"БЕЗ_ПРИВЕТСТВИЯ", "СДАЧА_БЕЗ_УДЕРЖАНИЯ"}
+CODE_SERVICE_CATEGORIES = {"СДАЧА_БЕЗ_УДЕРЖАНИЯ"}
 
 
 def _env_flag(name: str) -> bool:
@@ -169,13 +170,21 @@ def run_ai_queue() -> None:
         "analysis_date": now_msk.date(),
         "period_mode": "ai_queue",
     }
-    include_low_priority = _env_flag("AI_QUEUE_DRAIN_ALL") or _is_night_ai_window(now_msk)
+    drain_all_requested = _env_flag("AI_QUEUE_DRAIN_ALL")
+    is_night_window = _is_night_ai_window(now_msk)
+    include_low_priority = drain_all_requested or is_night_window
     default_limit = AI_QUEUE_NIGHT_LIMIT if include_low_priority else AI_QUEUE_DAY_LIMIT
     queue_limit = _int_env("AI_QUEUE_LIMIT", default_limit)
+    if drain_all_requested:
+        queue_mode = "полный по расписанию"
+    elif is_night_window:
+        queue_mode = "ночной полный"
+    else:
+        queue_mode = "дневной P1/P2"
 
     logger.info("=" * 60)
     logger.info("STAX AI Queue Analyzer запущен")
-    logger.info(f"Режим очереди: {'ночной полный' if include_low_priority else 'дневной P1/P2'}")
+    logger.info(f"Режим очереди: {queue_mode}")
     logger.info(f"Лимит диалогов за запуск: {queue_limit}")
 
     conn = get_connection()
@@ -267,6 +276,38 @@ def run_ai_queue() -> None:
     logger.info("AI очередь обработана ✓")
 
 
+def run_reset_ai_queues() -> None:
+    if not config.DATABASE_URL:
+        raise EnvironmentError("Отсутствует DATABASE_URL")
+    if clean_text(os.getenv("RESET_CONFIRM")) != "RESET":
+        raise EnvironmentError("Для сброса AI-очередей нужно передать RESET_CONFIRM=RESET")
+
+    reset_report_items = _env_flag("RESET_AI_REPORT_ITEMS")
+    logger.info("=" * 60)
+    logger.info("STAX AI Queue Reset запущен")
+    logger.info(f"Сброс pending AI report items: {reset_report_items}")
+
+    conn = get_connection()
+    init_db(conn)
+    result = reset_ai_queues(conn, reset_report_items=reset_report_items)
+    conn.commit()
+    conn.close()
+
+    logger.info(
+        "AI очередь сброшена: "
+        f"pending до={result['queue_pending_before']}, "
+        f"закрыто={result['queue_reset']}, "
+        f"pending после={result['queue_pending_after']}"
+    )
+    logger.info(
+        "AI report items: "
+        f"pending до={result['report_items_pending_before']}, "
+        f"закрыто={result['report_items_reset']}, "
+        f"pending после={result['report_items_pending_after']}"
+    )
+    logger.info("Сброс AI-очередей выполнен ✓")
+
+
 def run_ai_quality_report() -> None:
     config.validate()
 
@@ -282,25 +323,27 @@ def run_ai_quality_report() -> None:
     run_id = record_run_start(conn, period["report_start_msk"], period["report_end_msk"])
     conn.commit()
 
-    item_ids, issues = fetch_pending_ai_quality_report_items(conn, report_date)
-    queue_counts = get_ai_queue_counts(conn)
+    item_ids, issues = fetch_pending_ai_quality_report_items(conn, report_date, include_older=True)
+    queue_counts = get_ai_queue_counts(conn, max_analysis_date=report_date)
     weekly_top = get_weekly_top_offenders(conn, top_n=3)
+    run_status = "partial" if queue_counts["total"] else "ok"
+    visible_issues = filter_critical_issues(issues)
 
     analysis_stats = {
-        "ai_candidates": len(issues),
-        "ai_processed": len(issues),
+        "ai_candidates": len(visible_issues),
+        "ai_processed": len(visible_issues),
         "ai_queue_total": queue_counts["total"],
         "ai_queue_p1": queue_counts.get("P1", 0),
         "ai_queue_p2": queue_counts.get("P2", 0),
         "ai_queue_p3": queue_counts.get("P3", 0),
         "ai_mode": "daily_quality_report",
     }
-    total_count = _problem_count(issues)
+    total_count = _problem_count(visible_issues)
     report = format_report(
-        issues,
+        visible_issues,
         total_count,
         period,
-        "ok",
+        run_status,
         weekly_top,
         analysis_stats,
         title="🤖 STAX: AI-проверка качества",
@@ -308,16 +351,20 @@ def run_ai_quality_report() -> None:
     additional_report = format_additional_report(issues)
     send_telegram_messages([report, additional_report])
     mark_ai_quality_report_items_reported(conn, item_ids)
-    record_run_finish(conn, run_id, total_count, 0, 0, "ok")
+    record_run_finish(conn, run_id, total_count, 0, 0, run_status)
     conn.commit()
     conn.close()
     logger.info("AI-отчёт качества отправлен ✓")
 
 
 def run() -> None:
+    run_mode = (os.getenv("RUN_MODE") or "code").strip().lower()
+    if run_mode in {"reset_ai_queue", "reset_ai_queues"}:
+        run_reset_ai_queues()
+        return
+
     config.validate()
 
-    run_mode = (os.getenv("RUN_MODE") or "code").strip().lower()
     if run_mode in {"ai", "ai_queue", "quality"}:
         run_ai_queue()
         return
@@ -634,8 +681,8 @@ def run() -> None:
     # ── Отчёт ─────────────────────────────────────────────────────────────────
     logger.info("=" * 60)
     if run_mode == "code" and not run_ai_now:
-        no_reply_issues = filter_issues_by_categories(fresh_issues, NO_REPLY_CATEGORIES)
-        code_issues = filter_issues_by_categories(fresh_issues, CODE_SERVICE_CATEGORIES)
+        no_reply_issues = filter_critical_issues(filter_issues_by_categories(fresh_issues, NO_REPLY_CATEGORIES))
+        code_issues = filter_critical_issues(filter_issues_by_categories(fresh_issues, CODE_SERVICE_CATEGORIES))
         reports = []
         no_reply_report = ""
         if no_reply_issues:
@@ -675,16 +722,17 @@ def run() -> None:
             if extra:
                 reports.append(extra)
     else:
+        visible_issues = filter_critical_issues(fresh_issues)
         report = format_report(
-            fresh_issues,
-            total_count,
+            visible_issues,
+            _problem_count(visible_issues),
             period,
             run_status,
             weekly_top,
             analysis_totals,
         )
         reports = [report]
-        additional_report = format_additional_report(fresh_issues)
+        additional_report = format_additional_report(visible_issues)
         if additional_report:
             reports.append(additional_report)
 

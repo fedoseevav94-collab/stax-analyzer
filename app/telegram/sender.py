@@ -115,7 +115,6 @@ def _risk_text(problem: dict) -> str:
         "ГРУБОСТЬ": "Возможная грубость сотрудника, требуется проверка.",
         "НЕКОМПЕТЕНТНОСТЬ": "Возможная противоречивая информация, требуется проверка.",
         "БЕЗ_ОТВЕТА": "Клиент написал, но ответа сотрудника нет.",
-        "БЕЗ_ПРИВЕТСТВИЯ": "Клиент начал диалог с приветствия, первый ответ сотрудника был без приветствия.",
         "СДАЧА_БЕЗ_УДЕРЖАНИЯ": "Водителя записывают на сдачу без уточнения причины и попытки предложить решение.",
     }
     fallback = fallback_by_category.get(normalize_category(problem.get("category")), "Проблема требует проверки руководителем.")
@@ -257,6 +256,10 @@ def _partial_analysis_warning(run_status: str, analysis_stats: dict | None) -> s
     if run_status != "partial":
         return ""
     if analysis_stats:
+        ai_mode = clean_text(analysis_stats.get("ai_mode")).lower()
+        queue_total = int(analysis_stats.get("ai_queue_total") or 0)
+        if ai_mode == "daily_quality_report" and queue_total:
+            return f"⚠️ AI-отчёт частичный: в очереди ещё {queue_total} диалогов."
         processed = int(analysis_stats.get("ai_processed") or 0)
         candidates = int(analysis_stats.get("ai_candidates") or analysis_stats.get("sent_to_ai") or 0)
         if candidates:
@@ -271,6 +274,20 @@ def filter_issues_by_categories(issues: list, categories: set[str]) -> list:
         problems = [
             problem for problem in issue.get("problems", [])
             if normalize_category(problem.get("category")) in wanted
+        ]
+        if problems:
+            copy = dict(issue)
+            copy["problems"] = problems
+            filtered.append(copy)
+    return filtered
+
+
+def filter_critical_issues(issues: list) -> list:
+    filtered = []
+    for issue in issues or []:
+        problems = [
+            problem for problem in issue.get("problems", [])
+            if _severity_key(problem.get("severity")) == "высокая"
         ]
         if problems:
             copy = dict(issue)
@@ -535,7 +552,7 @@ def format_report(fresh_issues: list, total_count: int, period: dict,
             "🧭 Что сделать",
             "1. Проверить критичные диалоги.",
             "2. Разобрать повторяющиеся проблемы с отделом.",
-            "3. БЕЗ_ПРИВЕТСТВИЯ учитывать только как низкий сервисный сигнал.",
+            "3. Средние и низкие проблемы временно не выводятся в Telegram.",
         ]
 
         body = "\n".join(lines)
