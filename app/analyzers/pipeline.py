@@ -4,7 +4,6 @@
 import re
 
 from app.analyzers.deterministic import (
-    check_no_greeting,
     check_no_reply,
     check_return_without_retention,
     has_client_message,
@@ -301,10 +300,6 @@ def analyze_source(conversations: list, chat_type: str, source: str,
         if no_reply_issue:
             all_issues.append(no_reply_issue)
         elif has_employee_reply(conv["messages"], conv["conversation_id"]) and not is_bot:
-            no_greeting_issue = check_no_greeting(conv)
-            if no_greeting_issue:
-                all_issues.append(no_greeting_issue)
-
             if has_return_request(conv):
                 return_requests_checked += 1
             return_without_retention_issue = check_return_without_retention(conv)

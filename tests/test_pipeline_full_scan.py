@@ -102,3 +102,31 @@ def test_code_mode_can_queue_normal_dialog_without_calling_ai(monkeypatch):
     queued = stats["ai_queue_candidates"][0]
     assert queued["conversation_id"] == "normal-1"
     assert queued["priority"] == "P3"
+
+
+def test_pipeline_does_not_emit_no_greeting_issue(monkeypatch):
+    def fake_analyze_with_ai(candidates):
+        return [], _ai_stats(len(candidates))
+
+    monkeypatch.setattr(pipeline, "analyze_with_ai", fake_analyze_with_ai)
+
+    issues, _, stats = pipeline.analyze_source(
+        [{
+            "conversation_id": "greeting-disabled-1",
+            "employee": "Сотрудник",
+            "messages": [
+                {"role": "client", "text": "Здравствуйте, хочу приобрести услугу"},
+                {"role": "employee", "text": "На какой автомобиль вы рассматриваете оформление?"},
+            ],
+        }],
+        chat_type="Клиентское приложение",
+        source="client_app",
+    )
+
+    categories = [
+        problem.get("category")
+        for issue in issues
+        for problem in issue.get("problems", [])
+    ]
+    assert "БЕЗ_ПРИВЕТСТВИЯ" not in categories
+    assert stats["problems"] == 0

@@ -4,6 +4,7 @@ from app.config import MoscowTZ
 from app.telegram.sender import (
     _message_link_label,
     build_message_link,
+    filter_critical_issues,
     filter_issues_by_categories,
     format_report,
 )
@@ -234,6 +235,22 @@ def test_filter_issues_by_categories_keeps_only_selected_problems():
 
     assert len(filtered) == 1
     assert filtered[0]["problems"] == [{"category": "БЕЗ_ОТВЕТА"}]
+
+
+def test_filter_critical_issues_keeps_only_high_severity_problems():
+    issues = [{
+        "conversation_id": "1",
+        "problems": [
+            {"category": "КОНФЛИКТ", "severity": "высокая"},
+            {"category": "НЕКОМПЕТЕНТНОСТЬ", "severity": "средняя"},
+            {"category": "БЕЗ_ПРИВЕТСТВИЯ", "severity": "низкая"},
+        ],
+    }]
+
+    filtered = filter_critical_issues(issues)
+
+    assert len(filtered) == 1
+    assert filtered[0]["problems"] == [{"category": "КОНФЛИКТ", "severity": "высокая"}]
 
 
 def test_format_report_problem_card_is_compact():

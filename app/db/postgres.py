@@ -430,6 +430,58 @@ def mark_ai_queue_attempted(conn, queue_ids: list[int], error: str = "") -> None
         """, (clean_text_or_empty(error)[:500], list(queue_ids)))
 
 
+def _pending_ai_queue_count(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM ai_analysis_queue WHERE status = 'pending'")
+        return int(cur.fetchone()[0] or 0)
+
+
+def _pending_ai_report_items_count(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM ai_quality_report_items WHERE reported_at IS NULL")
+        return int(cur.fetchone()[0] or 0)
+
+
+def reset_ai_queues(conn, reset_report_items: bool = True) -> dict:
+    """
+    Закрывает текущие pending AI-очереди вручную.
+    ai_quality_report_items — это не очередь проверки, но это очередь отправки
+    найденных AI-проблем. По умолчанию сбрасываем и её, чтобы старые находки
+    не пришли после ручного reset.
+    """
+    now = datetime.now(MoscowTZ)
+    queue_before = _pending_ai_queue_count(conn)
+    report_before = _pending_ai_report_items_count(conn)
+
+    with conn.cursor() as cur:
+        cur.execute("""
+            UPDATE ai_analysis_queue
+            SET status = 'processed',
+                processed_at = %s,
+                last_error = 'manual AI queue reset'
+            WHERE status = 'pending'
+        """, (now,))
+        queue_reset = int(cur.rowcount or 0)
+
+        report_reset = 0
+        if reset_report_items:
+            cur.execute("""
+                UPDATE ai_quality_report_items
+                SET reported_at = %s
+                WHERE reported_at IS NULL
+            """, (now,))
+            report_reset = int(cur.rowcount or 0)
+
+    return {
+        "queue_pending_before": queue_before,
+        "queue_reset": queue_reset,
+        "queue_pending_after": _pending_ai_queue_count(conn),
+        "report_items_pending_before": report_before,
+        "report_items_reset": report_reset,
+        "report_items_pending_after": _pending_ai_report_items_count(conn),
+    }
+
+
 def get_ai_queue_counts(conn, max_analysis_date=None) -> dict:
     date_filter = ""
     params = []
