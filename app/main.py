@@ -7,16 +7,11 @@ STAX AI QA Monitor — точка входа.
 """
 import os
 import sys
-import json
 from datetime import date, datetime, time, timedelta
 
 from app import config
 from app.ai.providers import get_stats as ai_stats
 from app.analyzers.ai_analyzer import analyze_with_ai
-from app.analyzers.dispatcher_sla import (
-    format_slow_responses_text_report,
-    slow_responses_json_report,
-)
 from app.analyzers.pipeline import analyze_return_tasks_for_source, analyze_source
 from app.config import (
     TG_ENDPOINTS, CLIENT_APP_URL, WAZZUP_MESSAGES_URL_TEMPLATE,
@@ -417,9 +412,6 @@ def run() -> None:
         "return_without_retention_found": 0,
         "full_ai_scan": full_ai_scan,
         "ignore_ai_cache": ignore_ai_cache,
-        "dispatcher_sla_checked": 0,
-        "dispatcher_sla_found": 0,
-        "slow_responses": [],
         "return_task_cards_loaded": 0,
         "return_task_cards_matched": 0,
         "return_task_cards_unmatched": 0,
@@ -456,13 +448,11 @@ def run() -> None:
             "loaded", "sent_to_ai", "skipped_by_filter", "ai_candidates",
             "ai_processed", "ai_skipped_low_priority", "ai_errors",
                 "ai_skipped_already_processed", "return_requests_checked",
-                "return_without_retention_found", "dispatcher_sla_checked",
-                "dispatcher_sla_found", "return_task_cards_matched",
+                "return_without_retention_found", "return_task_cards_matched",
                 "return_task_cards_unmatched", "return_task_retention_found",
         ):
             analysis_totals[key] += int(stats.get(key) or 0)
         analysis_totals["ai_queued"] += int(stats.get("queued_for_ai") or 0)
-        analysis_totals["slow_responses"].extend(stats.get("slow_responses") or [])
         analysis_totals["ai_rate_limited"] = (
             analysis_totals["ai_rate_limited"] or bool(stats.get("ai_rate_limited"))
         )
@@ -478,8 +468,6 @@ def run() -> None:
                 "queued_for_ai": int(stats.get("queued_for_ai") or 0),
                 "return_requests_checked": int(stats.get("return_requests_checked") or 0),
                 "return_without_retention_found": int(stats.get("return_without_retention_found") or 0),
-                "dispatcher_sla_checked": int(stats.get("dispatcher_sla_checked") or 0),
-                "dispatcher_sla_found": int(stats.get("dispatcher_sla_found") or 0),
                 "return_task_cards_matched": int(stats.get("return_task_cards_matched") or 0),
                 "return_task_cards_unmatched": int(stats.get("return_task_cards_unmatched") or 0),
                 "return_task_retention_found": int(stats.get("return_task_retention_found") or 0),
@@ -536,8 +524,6 @@ def run() -> None:
                                                       chat_id=cfg["chat_id"],
                                                       skip_ai_conversation_keys=skip_keys,
                                                       force_ai_scan=full_ai_scan,
-                                                      check_dispatcher_sla=chat_type == "Диспетчеры",
-                                                      sla_check_until=period["report_end_msk"],
                                                       no_reply_check_until=period["report_end_msk"],
                                                       run_ai=run_ai_now,
                                                       queue_all_ai_candidates=queue_all_ai_candidates)
@@ -738,15 +724,6 @@ def run() -> None:
 
     for report in reports:
         logger.info(report)
-    sla_report = ""
-    if analysis_totals["dispatcher_sla_checked"]:
-        sla_report = format_slow_responses_text_report(period, analysis_totals["slow_responses"])
-        logger.info(sla_report)
-        logger.info(json.dumps(
-            slow_responses_json_report(analysis_totals["slow_responses"]),
-            ensure_ascii=False,
-        ))
-    reports.append(sla_report)
     send_telegram_messages(reports)
     logger.info("Готово ✓")
 
